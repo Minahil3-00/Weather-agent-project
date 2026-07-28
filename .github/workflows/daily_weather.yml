@@ -1,0 +1,30 @@
+name: Daily Weather Alert
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-weather-email:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository checkout karo
+        uses: actions/checkout@v3
+
+      - name: Python install karo
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Libraries install karo
+        run: pip install -r requirements.txt
+
+      - name: Weather agent chalao
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          WEATHER_API_KEY: ${{ secrets.WEATHER_API_KEY }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          RECEIVER_EMAIL: ${{ secrets.RECEIVER_EMAIL }}
+        run: python weather_agent.py
