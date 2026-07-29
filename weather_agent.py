@@ -41,22 +41,20 @@ def get_weather(city):
         return json.dumps({"error": f"Failed to fetch weather: {str(e)}"})
 
 
-# ---- Tool 2: Email ----
-def send_email(subject, body):
+# ---- Tool 2: Email (HTML format) ----
+def send_email(subject, body_html):
     try:
         msg = MIMEMultipart()
         msg["From"] = SENDER_EMAIL
         msg["To"] = RECEIVER_EMAIL
         msg["Subject"] = subject
-        msg.attach(MIMEText(body, "plain"))
-
+        msg.attach(MIMEText(body_html, "html"))
         server = smtplib.SMTP("smtp.gmail.com", 587)
         server.starttls()
         server.login(SENDER_EMAIL, SENDER_PASSWORD)
         server.sendmail(SENDER_EMAIL, RECEIVER_EMAIL, msg.as_string())
         server.quit()
         return json.dumps({"status": "Email sent successfully!"})
-
     except smtplib.SMTPAuthenticationError:
         return json.dumps({"error": "Gmail login failed. Check your App Password."})
     except Exception as e:
@@ -174,15 +172,21 @@ def run_agent():
                     p2 = function_args["precaution_2"]
 
                     subject = f"Weather Alert for {CITY}"
-                    body = (
-                        f"Dear Sir,\n\n"
-                        f"Today's weather in {CITY}: {temp}°C, wind speed {wind} m/s.\n\n"
-                        f"Precautions:\n"
-                        f"- {p1}\n"
-                        f"- {p2}\n\n"
-                        f"Regards,\n"
-                        f"Weather Alert System"
-                    )
+                    body = f"""
+<html>
+<body style="font-family: Arial, sans-serif; font-size: 14px; color: #333;">
+    <p>Dear Sir,</p>
+    <p>Today's weather in <b>{CITY}</b>: <b>{temp}°C</b>, wind speed <b>{wind} m/s</b>.</p>
+    <p><b>Precautions:</b></p>
+    <ul>
+        <li>{p1}</li>
+        <li>{p2}</li>
+    </ul>
+    <p>Regards,<br>
+    Weather Alert System</p>
+</body>
+</html>
+"""
 
                     result = send_email(subject, body)
                     print(f"Tool result: {result}")
