@@ -63,88 +63,52 @@ def send_email(subject, body):
         return json.dumps({"error": f"Failed to send email: {str(e)}"})
 
 
-# ---- Tool Definitions ----
-tools = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get current weather data for a given city including temperature, humidity, wind speed, and condition.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {"type": "string", "description": "The name of the city to get weather for"}
-                },
-                "required": ["city"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "send_email",
-            "description": "Send an email with a given subject and body text.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "subject": {"type": "string", "description": "The subject line of the email"},
-                    "body": {"type": "string", "description": "The full body text of the email"}
-                },
-                "required": ["subject", "body"]
-            }
-        }
-    }
-]
-
-available_functions = {
-    "get_weather": get_weather,
-    "send_email": send_email
-}
-
-
-# ---- Validation Helpers ----
-def numbers_match(weather_data, email_body):
-    temp_variants = [str(weather_data["temperature_celsius"]), str(round(weather_data["temperature_celsius"]))]
-    humidity = str(weather_data["humidity_percent"])
-    temp_found = any(t in email_body for t in temp_variants)
-    humidity_found = humidity in email_body
-    return temp_found and humidity_found
-
-
-def has_lazy_language(body_text):
-    lazy_phrases = [
-        "check yourself", "check the conditions yourself", "figure out",
-        "on your own", "as you see fit", "based on your judgment"
-    ]
-    body_lower = body_text.lower()
-    return any(phrase in body_lower for phrase in lazy_phrases)
-
-
 # ---- Agent ----
 def run_agent():
+    email_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get current weather data for a given city.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "city": {"type": "string", "description": "The city name"}
+                    },
+                    "required": ["city"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "provide_precautions",
+                "description": "Provide exactly two short safety precautions based on the weather data.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "precaution_1": {"type": "string", "description": "First precaution, under 8 words, simple English"},
+                        "precaution_2": {"type": "string", "description": "Second precaution, under 8 words, simple English"}
+                    },
+                    "required": ["precaution_1", "precaution_2"]
+                }
+            }
+        }
+    ]
+
     messages = [
         {
             "role": "system",
             "content": (
-                "You are a precise weather-reporting assistant. You must ALWAYS use tools to get "
-                "real data — never guess, estimate, or use prior knowledge about typical weather. "
-                "When writing an email, you must copy the EXACT numbers returned by the get_weather "
-                "tool, character for character. Never use placeholders or brackets."
+                "You are a precise weather assistant. Always use the get_weather tool to fetch real data — "
+                "never guess. After getting the weather data, call provide_precautions with exactly two "
+                "short, simple safety precautions relevant to that exact weather."
             )
         },
         {
             "role": "user",
-            "content": (
-                f"Step 1: Call the get_weather tool for city '{CITY}'.\n"
-                f"Step 2: Using the exact numbers from the tool result, write a SHORT and SIMPLE email "
-                f"for a general reader (not a weather expert). Structure it like this:\n"
-                f"- One line with temperature, humidity, wind speed, and condition.\n"
-                f"- Exactly 3 short precaution bullet points, each ONE simple sentence, in easy "
-                f"beginner-friendly English (no technical jargon, no long explanations).\n"
-                f"Keep the whole email under 100 words. Do NOT tell the reader to figure out "
-                f"precautions on their own — write the 3 precautions yourself, briefly.\n"
-                f"Step 3: Call send_email once with this short, complete content."
-            )
+            "content": f"Get the weather for '{CITY}' and then provide two short precautions for it."
         }
     ]
 
@@ -159,7 +123,7 @@ def run_agent():
                 response = client.chat.completions.create(
                     model="llama-3.1-8b-instant",
                     messages=messages,
-                    tools=tools,
+                    tools=email_tools,
                     tool_choice="auto",
                     temperature=0
                 )
@@ -182,56 +146,60 @@ def run_agent():
                 function_args = json.loads(tool_call.function.arguments)
                 print(f"AI decided to use tool: {function_name} with input: {function_args}")
 
-                if function_name == "send_email":
-                    body_text = function_args.get("body", "")
-
-                    if "{" in body_text or "[insert" in body_text.lower() or "[temperature" in body_text.lower():
-                        print("REJECTED: placeholder detected.")
-                        messages.append({
-                            "role": "tool", "tool_call_id": tool_call.id, "name": function_name,
-                            "content": json.dumps({"error": "Email contained placeholders. Use exact numeric values."})
-                        })
-                        continue
-
-                    if last_weather_data and not numbers_match(last_weather_data, body_text):
-                        print("REJECTED: numbers don't match actual weather data.")
-                        messages.append({
-                            "role": "tool", "tool_call_id": tool_call.id, "name": function_name,
-                            "content": json.dumps({"error": "Numbers don't match real data.", "correct_data": last_weather_data})
-                        })
-                        continue
-
-                    if has_lazy_language(body_text):
-                        print("REJECTED: lazy language detected.")
-                        messages.append({
-                            "role": "tool", "tool_call_id": tool_call.id, "name": function_name,
-                            "content": json.dumps({"error": "Write the 3 precautions yourself, briefly."})
-                        })
-                        continue
-
-                function_to_call = available_functions[function_name]
-                function_response = function_to_call(**function_args)
-                print(f"Tool result: {function_response}")
-
                 if function_name == "get_weather":
+                    function_response = get_weather(**function_args)
+                    print(f"Tool result: {function_response}")
+
                     parsed = json.loads(function_response)
                     if "error" not in parsed:
                         last_weather_data = parsed
 
-                messages.append({
-                    "role": "tool", "tool_call_id": tool_call.id,
-                    "name": function_name, "content": function_response
-                })
+                    messages.append({
+                        "role": "tool", "tool_call_id": tool_call.id,
+                        "name": function_name, "content": function_response
+                    })
 
-                if function_name == "send_email":
-                    result = json.loads(function_response)
-                    if "status" in result:
+                elif function_name == "provide_precautions":
+                    if not last_weather_data:
+                        print("REJECTED: precautions given before weather data.")
+                        messages.append({
+                            "role": "tool", "tool_call_id": tool_call.id, "name": function_name,
+                            "content": json.dumps({"error": "Call get_weather first."})
+                        })
+                        continue
+
+                    temp = last_weather_data["temperature_celsius"]
+                    wind = last_weather_data["wind_speed_ms"]
+                    p1 = function_args["precaution_1"]
+                    p2 = function_args["precaution_2"]
+
+                    subject = f"Weather Alert for {CITY}"
+                    body = (
+                        f"Dear Sir,\n\n"
+                        f"Today's weather in {CITY}: {temp}°C, wind speed {wind} m/s.\n\n"
+                        f"Precautions:\n"
+                        f"- {p1}\n"
+                        f"- {p2}\n\n"
+                        f"Regards,\n"
+                        f"Weather Alert System"
+                    )
+
+                    result = send_email(subject, body)
+                    print(f"Tool result: {result}")
+
+                    messages.append({
+                        "role": "tool", "tool_call_id": tool_call.id,
+                        "name": function_name, "content": result
+                    })
+
+                    result_parsed = json.loads(result)
+                    if "status" in result_parsed:
                         print("Email sent successfully — agent stopping.")
                     else:
                         print("Email failed — agent stopping.")
                     return
         else:
-            print("Agent finished without sending email.")
+            print("Agent finished without completing task.")
             print(response_message.content)
             return
 
